@@ -1,1 +1,39 @@
-Wrote 1 games and 320 players for season 2026, week 12
+Traceback (most recent call last):
+  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/nflreadpy/downloader.py", line 87, in _download_file
+    data = pl.read_parquet(content)
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/polars/_utils/expired.py", line 114, in wrapper
+    return function(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/polars/_utils/expired.py", line 114, in wrapper
+    return function(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/polars/io/parquet/functions.py", line 321, in read_parquet
+    return lf._collect_eager()
+           ^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/polars/lazyframe/frame.py", line 1954, in _collect_eager
+    return _eager_engine().collect(
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/polars/lazyframe/engine.py", line 410, in collect
+    return wrap_df(ldf.collect(self.name, callback))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+polars.exceptions.ComputeError: parquet: File out of specification: The file must end with PAR1 or PARE
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/runner/work/New-nfl-app/New-nfl-app/build_data.py", line 29, in <module>
+    weekly = nfl.load_player_stats(HISTORY).to_pandas()
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/nflreadpy/load_stats.py", line 89, in load_player_stats
+    return _load_stats("player", seasons, summary_level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/nflreadpy/load_stats.py", line 52, in _load_stats
+    df = downloader.download(
+         ^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/nflreadpy/downloader.py", line 121, in download
+    return self._download_file(url, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/nflreadpy/downloader.py", line 99, in _download_file
+    raise ValueError(f"Failed to parse data from {url}: {e}") from e
+ValueError: Failed to parse data from https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_2024.parquet: parquet: File out of specification: The file must end with PAR1 or PARE
