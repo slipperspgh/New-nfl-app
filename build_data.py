@@ -10,6 +10,8 @@ from datetime import date, datetime, timezone
 import nflreadpy as nfl
 import pandas as pd
 
+import common
+
 today = date.today()
 SEASON = today.year if today.month >= 3 else today.year - 1
 HISTORY = [SEASON - 2, SEASON - 1, SEASON]   # seasons used for matchup history
@@ -143,14 +145,37 @@ def history(team, opp):
     return out
 
 
+def team_games(team):
+    """This team's 20 most recent finished games (newest first), with betting lines when nflverse has them."""
+    s = sched[((sched["home_team"] == team) | (sched["away_team"] == team)) & sched["home_score"].notna()]
+    out = []
+    for _, g in s.sort_values("gameday", ascending=False).head(20).iterrows():
+        home = g["home_team"] == team
+        pf, pa = (g["home_score"], g["away_score"]) if home else (g["away_score"], g["home_score"])
+        sl, tl = g.get("spread_line"), g.get("total_line")
+        # nflverse: a positive spread_line means the HOME team was favored by that many points
+        exp = None if sl is None or pd.isna(sl) else (float(sl) if home else -float(sl))
+        out.append({"home": bool(home), "pf": float(pf), "pa": float(pa), "exp": exp,
+                    "tot": None if tl is None or pd.isna(tl) else float(tl)})
+    return out
+
+
 for _, g in upcoming.iterrows():
     a, h = g["away_team"], g["home_team"]
     try:
         when = f"{pd.to_datetime(g['gameday']):%A} {g.get('gametime', '')}".strip()
     except Exception:
         when = ""
+    sl, tl = g.get("spread_line"), g.get("total_line")
+    sl = None if sl is None or pd.isna(sl) else float(sl)
+    tl = None if tl is None or pd.isna(tl) else float(tl)
+    line = None
+    if sl is not None or tl is not None:
+        line = {"spread": common.line_text(None if sl is None else -sl, h, a), "total": tl}
     games_out.append({
-        "away": a, "home": h, "when": when,
+        "away": a, "home": h, "when": when, "line": line,
+        "trends": {"away": common.trend_rows(team_games(a), False, None if not sl else sl < 0),
+                   "home": common.trend_rows(team_games(h), True, None if not sl else sl > 0)},
         "defense": {"away": defense.get(a, []), "home": defense.get(h, [])},
         "injuries": {"away": injuries_for(a), "home": injuries_for(h)},
         "series": series(a, h),
@@ -196,5 +221,6 @@ with open("data/nfl.json", "w") as f:
     json.dump({
         "updated": datetime.now(timezone.utc).isoformat(timespec="minutes"),
         "season": SEASON, "week": next_week, "games": games_out, "players": players_out,
+        "news": common.fetch_news("football/nfl"),
     }, f, separators=(",", ":"))
 print(f"Wrote {len(games_out)} games and {len(players_out)} players for season {SEASON}, week {next_week}")

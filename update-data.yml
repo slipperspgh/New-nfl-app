@@ -2,9 +2,8 @@ name: Update sports data
 
 on:
   schedule:
-    - cron: "0 12 * * *"            # every day at 12:00 UTC
-    - cron: "0 16,20 * * 0,1,4"     # extra runs on Sun, Mon, Thu (NFL game days)
-    - cron: "0 22 * * *"            # evening refresh at 22:00 UTC
+    - cron: "0 11 * * *"            # every day at 11:00 UTC (early morning in the US)
+    - cron: "0 21 * * *"            # every day at 21:00 UTC (late afternoon in the US)
   workflow_dispatch:                 # lets you run it by hand from the Actions tab
 
 permissions:

@@ -14,9 +14,12 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+import common
+
 ET = ZoneInfo("America/New_York")
 SCORE_URL = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates={}"
 INJ_URL = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries"
+LINES_PATH = "data/lines_nba.json"   # betting lines we have saved, so spread results build up over time
 
 POSMAP = {"PG": "G", "SG": "G", "G": "G", "Guard": "G", "Point Guard": "G", "Shooting Guard": "G",
           "SF": "F", "PF": "F", "F": "F", "Forward": "F", "Small Forward": "F", "Power Forward": "F",
@@ -64,6 +67,7 @@ def prepare(df):
         "team": df[pick(df, "team_abbreviation")],
         "opp": df[pick(df, "opponent_team_abbreviation")],
         "name": df[pick(df, "athlete_display_name")],
+        "home": (df["home_away"].astype(str).str.lower() == "home") if "home_away" in df.columns else None,
         "pos": df[pos_col].map(POSMAP),
         "min": pd.to_numeric(df["minutes"], errors="coerce"),
         "pts": pd.to_numeric(df["points"], errors="coerce"),
@@ -96,8 +100,12 @@ def upcoming_games(today_et, days=3):
                 names[home.get("displayName")] = home["abbreviation"]
                 names[away.get("displayName")] = away["abbreviation"]
                 dt = datetime.fromisoformat(ev["date"].replace("Z", "+00:00")).astimezone(ET)
+                odds = (ev["competitions"][0].get("odds") or [{}])[0]
+                spread = common.parse_line(odds.get("details"), home["abbreviation"], away["abbreviation"])
+                total = odds.get("overUnder")
                 games.append({"away": away["abbreviation"], "home": home["abbreviation"],
-                              "dt": dt, "when": f"{dt:%A} {dt:%H:%M}"})
+                              "dt": dt, "when": f"{dt:%A} {dt:%H:%M}", "spread": spread,
+                              "total": float(total) if total else None})
             except Exception as e:
                 print("Skipped an event:", e)
     games.sort(key=lambda g: g["dt"])
@@ -126,7 +134,15 @@ def load_injuries(names):
     return out
 
 
-def build(b, season, games, injuries):
+def load_lines():
+    try:
+        with open(LINES_PATH) as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def build(b, season, games, injuries, lines):
     cur = b[b["season"] == season]
     gp = cur.groupby("opp")["game"].nunique()
 
@@ -183,11 +199,46 @@ def build(b, season, games, injuries):
                             f"{h['pts'].mean():.0f} pts, {h['reb'].mean():.0f} reb, {h['ast'].mean():.0f} ast"])
         return out
 
+    # Finished games for each team (newest first), matched with saved betting lines
+    if "home" not in b.columns:
+        b = b.assign(home=None)
+    gm2 = b.groupby(["game", "date", "team", "opp"]).agg(pts=("pts", "sum"), home=("home", "first")).reset_index()
+    opp_pts = gm2[["game", "team", "pts"]].rename(columns={"team": "opp", "pts": "opp_pts"})
+    gm2 = gm2.merge(opp_pts, on=["game", "opp"])
+
+    def find_line(team, opp, date):
+        d0 = datetime.strptime(date, "%Y-%m-%d")
+        for k in (0, -1, 1):
+            d = (d0 + timedelta(days=k)).strftime("%Y-%m-%d")
+            if f"{opp}@{team}@{d}" in lines:      # team was at home
+                return True, lines[f"{opp}@{team}@{d}"]
+            if f"{team}@{opp}@{d}" in lines:      # team was away
+                return False, lines[f"{team}@{opp}@{d}"]
+        return None, None
+
+    def team_games(team):
+        out = []
+        for _, r in gm2[gm2["team"] == team].sort_values("date", ascending=False).head(20).iterrows():
+            at_home, ln = find_line(team, r["opp"], r["date"])
+            if at_home is None:
+                at_home = r["home"] if isinstance(r["home"], (bool,)) else None
+            sp = ln.get("s") if ln else None
+            exp = None if sp is None else (-sp if at_home else sp)
+            out.append({"home": at_home, "pf": float(r["pts"]), "pa": float(r["opp_pts"]), "exp": exp,
+                        "tot": ln.get("t") if ln else None})
+        return out
+
     games_out = []
     for g in games:
         a, h = g["away"], g["home"]
+        sp = g.get("spread")
+        line = None
+        if sp is not None or g.get("total"):
+            line = {"spread": common.line_text(sp, h, a), "total": g.get("total")}
         games_out.append({
-            "away": a, "home": h, "when": g["when"],
+            "away": a, "home": h, "when": g["when"], "line": line,
+            "trends": {"away": common.trend_rows(team_games(a), False, None if not sp else sp > 0),
+                       "home": common.trend_rows(team_games(h), True, None if not sp else sp < 0)},
             "defense": {"away": defense.get(a, []), "home": defense.get(h, [])},
             "injuries": {"away": injuries.get(a, []), "home": injuries.get(h, [])},
             "series": series(a, h),
@@ -204,11 +255,18 @@ def main():
     b = prepare(load_boxscores([season - 2, season - 1, season]))
     games, names = upcoming_games(now_et)
     injuries = load_injuries(names)
-    games_out, players = build(b, season, games, injuries)
+    lines = load_lines()
+    for g in games:   # remember today's lines so spread results can be worked out after the games finish
+        if g.get("spread") is not None or g.get("total"):
+            lines[f"{g['away']}@{g['home']}@{g['dt']:%Y-%m-%d}"] = {"s": g.get("spread"), "t": g.get("total")}
+    games_out, players = build(b, season, games, injuries, lines)
     os.makedirs("data", exist_ok=True)
+    with open(LINES_PATH, "w") as f:
+        json.dump(lines, f, separators=(",", ":"))
     with open("data/nba.json", "w") as f:
         json.dump({"updated": datetime.now(ET).astimezone(ZoneInfo("UTC")).isoformat(timespec="minutes"),
-                   "season": season, "week": None, "games": games_out, "players": players}, f)
+                   "season": season, "week": None, "games": games_out, "players": players,
+                   "news": common.fetch_news("basketball/nba")}, f, separators=(",", ":"))
     print(f"Wrote {len(games_out)} games and {len(players)} players for season {season}")
 
 

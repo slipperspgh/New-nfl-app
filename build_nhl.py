@@ -17,6 +17,8 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+import common
+
 ET = ZoneInfo("America/New_York")
 API = "https://api-web.nhle.com/v1"
 INJ_URL = "https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/injuries"
@@ -226,11 +228,22 @@ def build(cache, upcoming, names_by_id, injuries):
                 out.append([p["n"], f"{len(h)} games", f"{h['points'].mean():.1f} pts, {h['sog'].mean():.1f} SOG"])
         return out
 
+    def team_games(team):
+        out = []
+        for gid, g in sorted(cache.items(), key=lambda kv: kv[1]["d"], reverse=True):
+            if team in g["t"]:
+                i = g["t"].index(team)
+                out.append({"home": i == 1, "pf": float(g["s"][i]), "pa": float(g["s"][1 - i]), "exp": None, "tot": None})
+                if len(out) >= 20:
+                    break
+        return out
+
     games_out = []
     for g in upcoming:
         a, h = g["away"], g["home"]
         games_out.append({
-            "away": a, "home": h, "when": g["when"],
+            "away": a, "home": h, "when": g["when"], "line": None,
+            "trends": {"away": common.trend_rows(team_games(a), False, None, "Goals"), "home": common.trend_rows(team_games(h), True, None, "Goals")},
             "defense": {"away": defense.get(a, []), "home": defense.get(h, [])},
             "injuries": {"away": injuries.get(a, []), "home": injuries.get(h, [])},
             "series": series(a, h),
@@ -279,7 +292,8 @@ def main():
         json.dump(cache, f, separators=(",", ":"))
     with open("data/nhl.json", "w") as f:
         json.dump({"updated": datetime.now(ET).astimezone(ZoneInfo("UTC")).isoformat(timespec="minutes"),
-                   "season": start, "week": None, "games": games_out, "players": players},
+                   "season": start, "week": None, "games": games_out, "players": players,
+                   "news": common.fetch_news("hockey/nhl")},
                   f, separators=(",", ":"))
     print(f"Wrote {len(games_out)} games and {len(players)} players for the {start} season")
 
